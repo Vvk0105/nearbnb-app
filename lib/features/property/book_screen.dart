@@ -148,6 +148,7 @@ class _BookerState extends ConsumerState<_Booker> {
     );
     if (booked != null && mounted) {
       ref.invalidate(tripsProvider);
+      showMessage(context, "Request sent! We'll let you know when the host replies.");
       context.go('/trips');
       context.push('/trips/$booked');
     } else if (mounted) {

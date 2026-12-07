@@ -205,6 +205,7 @@ class _TripView extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      enableDrag: false, // swiping down would close it without asking; tapping outside or back asks first when something is typed
       builder: (_) => _ReviewSheet(bookingId: booking.id),
     );
     if (sent == true) {
@@ -218,6 +219,7 @@ class _TripView extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      enableDrag: false,
       builder: (_) => _IssueSheet(bookingId: booking.id),
     );
     if (sent == true) {
@@ -358,9 +360,12 @@ class _ReviewSheetState extends ConsumerState<_ReviewSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+  Widget build(BuildContext context) => _KeepTyping(
+        hasInput: () => _rating > 0 || _comment.text.trim().isNotEmpty,
+        title: 'Discard your review?',
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('How was your stay?', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 4),
           const Text('Reviews are blind: yours and the host\'s appear together.', style: TextStyle(color: Brand.slate600)),
@@ -378,7 +383,8 @@ class _ReviewSheetState extends ConsumerState<_ReviewSheet> {
           TextField(controller: _comment, maxLines: 4, maxLength: 2000, decoration: const InputDecoration(hintText: 'What should other guests know? (optional)')),
           FormMessage(_error),
           BusyButton(label: 'Send review', onPressed: _send),
-        ]),
+          ]),
+        ),
       );
 }
 
@@ -412,9 +418,12 @@ class _IssueSheetState extends ConsumerState<_IssueSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+  Widget build(BuildContext context) => _KeepTyping(
+        hasInput: () => _category != null || _body.text.trim().isNotEmpty,
+        title: 'Discard your report?',
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Report a problem', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 4),
           const Text('Our team reads every report and replies by email. In an emergency, call 000.', style: TextStyle(color: Brand.slate600)),
@@ -427,6 +436,28 @@ class _IssueSheetState extends ConsumerState<_IssueSheet> {
           TextField(controller: _body, maxLines: 5, maxLength: 3000, decoration: const InputDecoration(hintText: 'What happened?')),
           FormMessage(_error),
           BusyButton(label: 'Send report', onPressed: _send),
-        ]),
+          ]),
+        ),
+      );
+}
+
+/// Wraps a sheet with a form: closing it (back button or a tap outside) asks first when something has been typed or chosen,
+/// so a review or report is never lost by accident. Sending closes it directly.
+class _KeepTyping extends StatelessWidget {
+  const _KeepTyping({required this.hasInput, required this.title, required this.child});
+  final bool Function() hasInput;
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) async {
+          if (didPop) return;
+          final leave = !hasInput() ||
+              await confirmDialog(context, title: title, message: 'What you have written will be lost.', action: 'Discard', cancel: 'Keep writing');
+          if (leave && context.mounted) Navigator.pop(context);
+        },
+        child: child,
       );
 }

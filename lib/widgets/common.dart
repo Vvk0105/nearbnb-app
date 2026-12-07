@@ -190,7 +190,8 @@ class FormMessage extends StatelessWidget {
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withValues(alpha: 0.3))),
+      decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withValues(alpha: 0.3))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Icon(success ? Icons.check_circle_outline : Icons.error_outline, color: color, size: 20),
         const SizedBox(width: 10),
@@ -200,7 +201,8 @@ class FormMessage extends StatelessWidget {
             if (actionLabel != null && onAction != null)
               TextButton(
                 onPressed: onAction,
-                style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 36), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                style:
+                    TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 36), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                 child: Text(actionLabel!, style: TextStyle(color: color, fontWeight: FontWeight.w700, decoration: TextDecoration.underline)),
               ),
           ]),
@@ -223,6 +225,27 @@ class RatingBadge extends StatelessWidget {
         if (!compact) Text(' ($count)', style: const TextStyle(color: Brand.slate600)),
       ]);
 }
+
+/// Asks "are you sure?" before something that cannot be undone in one tap (signing out, discarding edits).
+/// Returns true only when the person presses [action].
+Future<bool> confirmDialog(BuildContext context,
+        {required String title, required String message, required String action, String cancel = 'Cancel', bool danger = false}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(cancel)),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: danger ? Brand.danger : null, minimumSize: const Size(0, 44)),
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(action),
+          ),
+        ],
+      ),
+    ) ??
+    false;
 
 void showMessage(BuildContext context, String message) {
   ScaffoldMessenger.of(context)

@@ -27,7 +27,8 @@ class ProfileScreen extends ConsumerWidget {
         appBar: AppBar(title: const Text('Profile')),
         body: ListView(children: [
           const SizedBox(height: 40),
-          const SignInPrompt(icon: Icons.person_rounded, title: 'Welcome to NearBnB', message: 'Sign in or create an account to book stays.', from: '/profile'),
+          const SignInPrompt(
+              icon: Icons.person_rounded, title: 'Welcome to NearBnB', message: 'Sign in or create an account to book stays.', from: '/profile'),
           const SizedBox(height: 24),
           _LegalLinks(),
         ]),
@@ -43,7 +44,8 @@ class ProfileScreen extends ConsumerWidget {
               radius: 32,
               backgroundColor: Brand.b100,
               foregroundImage: user.photoUrl == null ? null : NetworkImage(AppConfig.media(user.photoUrl)!),
-              child: Text(user.fullName.isEmpty ? '?' : user.fullName[0].toUpperCase(), style: const TextStyle(fontSize: 24, color: Brand.b800, fontWeight: FontWeight.w700)),
+              child: Text(user.fullName.isEmpty ? '?' : user.fullName[0].toUpperCase(),
+                  style: const TextStyle(fontSize: 24, color: Brand.b800, fontWeight: FontWeight.w700)),
             ),
             const SizedBox(width: 16),
             Expanded(
@@ -65,15 +67,21 @@ class ProfileScreen extends ConsumerWidget {
         ]),
         _LegalLinks(),
         _group([
-          _tile(Icons.logout_rounded, 'Sign out', null, () async {
-            await ref.read(authProvider.notifier).logout();
-            if (context.mounted) context.go('/');
-          }),
+          _tile(Icons.logout_rounded, 'Sign out', null, () => signOutWithConfirm(context, ref)),
           _tile(Icons.delete_outline_rounded, 'Delete account', null, () => context.push('/profile/delete'), danger: true),
         ]),
       ]),
     );
   }
+}
+
+/// Signs out only after the person confirms: a stray tap should not end the session.
+Future<void> signOutWithConfirm(BuildContext context, WidgetRef ref) async {
+  final ok =
+      await confirmDialog(context, title: 'Sign out?', message: 'You will need to sign in again to see your trips and book.', action: 'Sign out');
+  if (!ok) return;
+  await ref.read(authProvider.notifier).logout();
+  if (context.mounted) context.go('/');
 }
 
 Widget _group(List<Widget> tiles) => Container(
@@ -116,16 +124,57 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   late DateTime? _dob = DateTime.tryParse(_user.dob ?? '');
   final _link = TextEditingController();
   String? _error;
-  String? _saved;
+  bool _editing = false;
 
   Api get _api => ref.read(apiProvider);
 
+  User get _current => ref.read(authProvider).valueOrNull ?? _user;
+
+  /// Puts the saved values back into the fields (on Cancel, and when editing starts).
+  void _reset() {
+    final u = _current;
+    _name.text = u.fullName;
+    _phone.text = u.phone ?? '';
+    _dob = DateTime.tryParse(u.dob ?? '');
+  }
+
+  bool get _dirty {
+    final u = _current;
+    return _name.text.trim() != u.fullName ||
+        _phone.text.trim() != (u.phone ?? '') ||
+        (_dob == null ? null : DateFormat('yyyy-MM-dd').format(_dob!)) != _isoDay(u.dob);
+  }
+
+  static String? _isoDay(String? raw) {
+    final d = DateTime.tryParse(raw ?? '');
+    return d == null ? null : DateFormat('yyyy-MM-dd').format(d);
+  }
+
+  void _startEditing() => setState(() {
+        _reset();
+        _error = null;
+        _editing = true;
+      });
+
+  void _cancel() => setState(() {
+        _reset();
+        _error = null;
+        _editing = false;
+      });
+
+  /// Leaving with unsaved changes asks first, so typing is never lost by accident.
+  Future<void> _leave() async {
+    if (_editing && _dirty) {
+      final discard = await confirmDialog(context,
+          title: 'Discard changes?', message: 'Your changes to your details have not been saved.', action: 'Discard', cancel: 'Keep editing');
+      if (!discard) return;
+    }
+    if (mounted) context.pop();
+  }
+
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    setState(() {
-      _error = null;
-      _saved = null;
-    });
+    setState(() => _error = null);
     try {
       final me = await _api.patch<Map<String, dynamic>>('/me', body: {
         'full_name': _name.text.trim(),
@@ -133,7 +182,9 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
         'dob': _dob == null ? null : DateFormat('yyyy-MM-dd').format(_dob!),
       });
       ref.read(authProvider.notifier).setUser(User.fromJson(me));
-      setState(() => _saved = 'Saved.');
+      if (!mounted) return;
+      setState(() => _editing = false);
+      showMessage(context, 'Your details have been saved.');
     } on ApiException catch (e) {
       setState(() => _error = e.message);
     }
@@ -141,10 +192,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
 
   Future<void> _addLink() async {
     if (_link.text.trim().isEmpty) return;
-    setState(() {
-      _error = null;
-      _saved = null;
-    });
+    setState(() => _error = null);
     try {
       final me = await _api.post<Map<String, dynamic>>('/me/social-links', body: {'url': _link.text.trim()});
       ref.read(authProvider.notifier).setUser(User.fromJson(me));
@@ -155,7 +203,11 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     }
   }
 
-  Future<void> _removeLink(String id) async {
+  Future<void> _removeLink(({String id, String platform, String url}) link) async {
+    final ok = await confirmDialog(context,
+        title: 'Remove this link?', message: 'Your ${link.platform} link will no longer be shown to hosts.', action: 'Remove', danger: true);
+    if (!ok) return;
+    final id = link.id;
     try {
       final me = await _api.delete<Map<String, dynamic>>('/me/social-links/$id');
       ref.read(authProvider.notifier).setUser(User.fromJson(me));
@@ -180,55 +232,104 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final links = ref.watch(authProvider).valueOrNull?.socialLinks ?? const [];
-    return Scaffold(
-      appBar: AppBar(title: const Text('Personal details')),
-      body: Form(
-        key: _form,
-        child: ListView(padding: const EdgeInsets.all(20), children: [
-          const Text('Hosts see your name, your age and your profile links when you request a stay. '
-              'Your phone and email are shared only once a booking is confirmed.', style: TextStyle(color: Brand.slate600)),
-          const SizedBox(height: 20),
-          FormMessage(_error),
-          FormMessage(_saved, success: true),
-          TextFormField(controller: _name, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(labelText: 'Full name'),
-              validator: (v) => requiredField(v, 'your name')),
-          const SizedBox(height: 14),
-          TextFormField(controller: _phone, keyboardType: TextInputType.phone, autofillHints: const [AutofillHints.telephoneNumber],
-              decoration: const InputDecoration(labelText: 'Mobile number', hintText: '+61 400 000 000')),
-          const SizedBox(height: 14),
-          InkWell(
-            onTap: _pickDob,
-            borderRadius: BorderRadius.circular(AppTheme.radius),
-            child: InputDecorator(
-              decoration: const InputDecoration(labelText: 'Date of birth', suffixIcon: Icon(Icons.calendar_today_rounded)),
-              child: Text(_dob == null ? 'Not set' : DateFormat('d MMMM yyyy').format(_dob!)),
-            ),
-          ),
-          const SizedBox(height: 20),
-          BusyButton(label: 'Save', onPressed: _save),
-          const Divider(height: 48),
-          Text('Profile links', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 4),
-          const Text('Instagram, Facebook, LinkedIn or X. They help hosts know who is coming.', style: TextStyle(color: Brand.slate600)),
-          const SizedBox(height: 12),
-          for (final l in links)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.link_rounded),
-              title: Text(l.platform),
-              subtitle: Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis),
-              trailing: IconButton(tooltip: 'Remove', icon: const Icon(Icons.close_rounded), onPressed: () => _removeLink(l.id)),
-            ),
-          Row(children: [
-            Expanded(child: TextField(controller: _link, keyboardType: TextInputType.url, decoration: const InputDecoration(hintText: 'https://instagram.com/you'))),
-            const SizedBox(width: 8),
-            SizedBox(width: 90, child: OutlinedButton(onPressed: _addLink, child: const Text('Add'))),
+    final user = ref.watch(authProvider).valueOrNull ?? _user;
+    final links = user.socialLinks;
+    return PopScope(
+      canPop: !_editing,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Personal details'),
+          actions: [
+            if (!_editing) TextButton.icon(onPressed: _startEditing, icon: const Icon(Icons.edit_outlined, size: 18), label: const Text('Edit')),
+          ],
+        ),
+        body: Form(
+          key: _form,
+          child: ListView(padding: const EdgeInsets.all(20), children: [
+            const Text(
+                'Hosts see your name, your age and your profile links when you request a stay. '
+                'Your phone and email are shared only once a booking is confirmed.',
+                style: TextStyle(color: Brand.slate600)),
+            const SizedBox(height: 20),
+            FormMessage(_error),
+            if (!_editing) ...[
+              // Reading mode: the details as plain text, changed only after tapping Edit.
+              Container(
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: Brand.line)),
+                child: Column(children: [
+                  _detail(Icons.person_outline_rounded, 'Full name', user.fullName),
+                  const Divider(height: 1, indent: 56),
+                  _detail(Icons.phone_outlined, 'Mobile number', (user.phone ?? '').isEmpty ? null : user.phone!),
+                  const Divider(height: 1, indent: 56),
+                  _detail(Icons.cake_outlined, 'Date of birth',
+                      DateTime.tryParse(user.dob ?? '') == null ? null : DateFormat('d MMMM yyyy').format(DateTime.parse(user.dob!))),
+                ]),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(onPressed: _startEditing, icon: const Icon(Icons.edit_outlined), label: const Text('Edit details')),
+            ] else ...[
+              TextFormField(
+                  controller: _name,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Full name'),
+                  validator: (v) => requiredField(v, 'your name')),
+              const SizedBox(height: 14),
+              TextFormField(
+                  controller: _phone,
+                  keyboardType: TextInputType.phone,
+                  autofillHints: const [AutofillHints.telephoneNumber],
+                  decoration: const InputDecoration(labelText: 'Mobile number', hintText: '+61 400 000 000')),
+              const SizedBox(height: 14),
+              InkWell(
+                onTap: _pickDob,
+                borderRadius: BorderRadius.circular(AppTheme.radius),
+                child: InputDecorator(
+                  decoration: const InputDecoration(labelText: 'Date of birth', suffixIcon: Icon(Icons.calendar_today_rounded)),
+                  child: Text(_dob == null ? 'Not set' : DateFormat('d MMMM yyyy').format(_dob!)),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(children: [
+                Expanded(child: OutlinedButton(onPressed: _cancel, child: const Text('Cancel'))),
+                const SizedBox(width: 12),
+                Expanded(child: BusyButton(label: 'Save', onPressed: _save)),
+              ]),
+            ],
+            const Divider(height: 48),
+            Text('Profile links', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            const Text('Instagram, Facebook, LinkedIn or X. They help hosts know who is coming.', style: TextStyle(color: Brand.slate600)),
+            const SizedBox(height: 12),
+            for (final l in links)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.link_rounded),
+                title: Text(l.platform),
+                subtitle: Text(l.url, maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: IconButton(tooltip: 'Remove', icon: const Icon(Icons.close_rounded), onPressed: () => _removeLink(l)),
+              ),
+            Row(children: [
+              Expanded(
+                  child: TextField(
+                      controller: _link, keyboardType: TextInputType.url, decoration: const InputDecoration(hintText: 'https://instagram.com/you'))),
+              const SizedBox(width: 8),
+              SizedBox(width: 90, child: OutlinedButton(onPressed: _addLink, child: const Text('Add'))),
+            ]),
           ]),
-        ]),
+        ),
       ),
     );
   }
+
+  Widget _detail(IconData icon, String label, String? value) => ListTile(
+        leading: Icon(icon, color: Brand.slate600),
+        title: Text(label, style: const TextStyle(color: Brand.slate600, fontSize: 13)),
+        subtitle: Text(value ?? 'Not added',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: value == null ? Brand.slate400 : Brand.ink)),
+      );
 }
 
 // ---------- password ----------
@@ -296,6 +397,13 @@ class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
       return;
     }
     setState(() => _error = null);
+    final sure = await confirmDialog(context,
+        title: 'Delete your account?',
+        message: 'Your details are erased and you are signed out everywhere. This cannot be undone.',
+        action: 'Delete account',
+        cancel: 'Keep my account',
+        danger: true);
+    if (!sure) return;
     try {
       await ref.read(authProvider.notifier).deleteAccount(_password.text);
       if (!mounted) return;
@@ -368,7 +476,7 @@ class ConsentGate extends ConsumerWidget {
                 }
               },
             ),
-            TextButton(onPressed: () => ref.read(authProvider.notifier).logout(), child: const Text('Sign out')),
+            TextButton(onPressed: () => signOutWithConfirm(context, ref), child: const Text('Sign out')),
           ]),
         ),
       );
