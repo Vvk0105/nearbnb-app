@@ -175,9 +175,13 @@ class _BusyButtonState extends State<BusyButton> {
 
 /// A red box above a form with the API's message (kept near the button, like the website).
 class FormMessage extends StatelessWidget {
-  const FormMessage(this.message, {super.key, this.success = false});
+  const FormMessage(this.message, {super.key, this.success = false, this.actionLabel, this.onAction});
   final String? message;
   final bool success;
+
+  /// An optional next step under the message, e.g. "Create an account" when no account uses the email.
+  final String? actionLabel;
+  final VoidCallback? onAction;
   @override
   Widget build(BuildContext context) {
     if (message == null || message!.isEmpty) return const SizedBox.shrink();
@@ -190,7 +194,17 @@ class FormMessage extends StatelessWidget {
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Icon(success ? Icons.check_circle_outline : Icons.error_outline, color: color, size: 20),
         const SizedBox(width: 10),
-        Expanded(child: Text(message!, style: TextStyle(color: color, fontWeight: FontWeight.w500))),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(message!, style: TextStyle(color: color, fontWeight: FontWeight.w500)),
+            if (actionLabel != null && onAction != null)
+              TextButton(
+                onPressed: onAction,
+                style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 36), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                child: Text(actionLabel!, style: TextStyle(color: color, fontWeight: FontWeight.w700, decoration: TextDecoration.underline)),
+              ),
+          ]),
+        ),
       ]),
     );
   }

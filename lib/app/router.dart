@@ -45,7 +45,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/login', parentNavigatorKey: rootNavigatorKey, builder: (_, s) => LoginScreen(state: s)),
       GoRoute(path: '/register', parentNavigatorKey: rootNavigatorKey, builder: (_, s) => RegisterScreen(state: s)),
       GoRoute(path: '/verify', parentNavigatorKey: rootNavigatorKey, builder: (_, s) => VerifyEmailScreen(state: s)),
-      GoRoute(path: '/forgot-password', parentNavigatorKey: rootNavigatorKey, builder: (_, __) => const ForgotPasswordScreen()),
+      GoRoute(path: '/forgot-password', parentNavigatorKey: rootNavigatorKey, builder: (_, s) => ForgotPasswordScreen(email: s.uri.queryParameters['email'] ?? '')),
     ],
   );
 });

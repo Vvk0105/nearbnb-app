@@ -14,6 +14,24 @@ import '../../widgets/common.dart';
 /// Where to go after signing in: back to what the person was doing (e.g. the booking they started), or Explore.
 String _next(GoRouterState state) => state.uri.queryParameters['from'] ?? '/';
 
+/// A short greeting at the bottom of the screen after signing in. It stays while the app moves to the next screen.
+void _greet(BuildContext context, String text) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text), behavior: SnackBarBehavior.floating, duration: const Duration(seconds: 4)));
+}
+
+/// An error from the server plus the one step that fixes it: no account → create one, wrong password → reset it,
+/// account already exists → sign in.
+class _Problem {
+  _Problem(this.message, [this.actionLabel, this.onAction]);
+  final String message;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+}
+
+String _emailQuery(String email) => email.trim().isEmpty ? '' : 'email=${Uri.encodeComponent(email.trim())}';
+
 class PasswordField extends StatefulWidget {
   const PasswordField({super.key, required this.controller, this.label = 'Password', this.validator, this.autofill, this.onSubmitted});
   final TextEditingController controller;
@@ -93,21 +111,37 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _form = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _password = TextEditingController();
-  String? _error;
+  _Problem? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _email.text = widget.state.uri.queryParameters['email'] ?? '';
+  }
 
   Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
     setState(() => _error = null);
     try {
       await ref.read(authProvider.notifier).login(_email.text, _password.text);
-      if (mounted) context.go(_next(widget.state));
+      if (!mounted) return;
+      final name = ref.read(authProvider).valueOrNull?.firstName ?? '';
+      _greet(context, name.isEmpty ? 'Welcome back!' : 'Welcome back, $name!');
+      context.go(_next(widget.state));
     } on ApiException catch (e) {
-      if (e.code == 'EMAIL_NOT_VERIFIED' && mounted) {
-        await ref.read(authProvider.notifier).resendCode(_email.text).catchError((_) {});
-        if (mounted) context.push('/verify?email=${Uri.encodeComponent(_email.text.trim())}&from=${Uri.encodeComponent(_next(widget.state))}');
+      if (!mounted) return;
+      final from = Uri.encodeComponent(_next(widget.state));
+      final q = _emailQuery(_email.text);
+      if (e.code == 'EMAIL_NOT_VERIFIED') {
+        // the server has just emailed a new code
+        context.push('/verify?$q&from=$from');
         return;
       }
-      setState(() => _error = e.message);
+      setState(() => _error = switch (e.code) {
+            'ACCOUNT_NOT_FOUND' => _Problem(e.message, 'Create an account', () => context.push('/register?$q&from=$from')),
+            'INVALID_CREDENTIALS' => _Problem(e.message, 'Reset your password', () => context.push('/forgot-password?$q')),
+            _ => _Problem(e.message),
+          });
     }
   }
 
@@ -120,7 +154,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             key: _form,
             child: AutofillGroup(
               child: Column(children: [
-                FormMessage(_error),
+                FormMessage(_error?.message, actionLabel: _error?.actionLabel, onAction: _error?.onAction),
                 TextFormField(
                   controller: _email,
                   keyboardType: TextInputType.emailAddress,
@@ -132,7 +166,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 PasswordField(controller: _password, autofill: const [AutofillHints.password], onSubmitted: (_) => _submit()),
                 Align(
                   alignment: Alignment.centerRight,
-                  child: TextButton(onPressed: () => context.push('/forgot-password'), child: const Text('Forgot password?')),
+                  child: TextButton(onPressed: () => context.push('/forgot-password?${_emailQuery(_email.text)}'), child: const Text('Forgot password?')),
                 ),
                 const SizedBox(height: 8),
                 BusyButton(label: 'Sign in', onPressed: _submit),
@@ -166,12 +200,18 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _accepted = false;
-  String? _error;
+  _Problem? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _email.text = widget.state.uri.queryParameters['email'] ?? '';
+  }
 
   Future<void> _submit() async {
     if (!_form.currentState!.validate()) return;
     if (!_accepted) {
-      setState(() => _error = 'Please accept the Terms and the Privacy Policy.');
+      setState(() => _error = _Problem('Please accept the Terms and the Privacy Policy.'));
       return;
     }
     setState(() => _error = null);
@@ -179,7 +219,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       await ref.read(authProvider.notifier).register(name: _name.text, email: _email.text, password: _password.text);
       if (mounted) context.push('/verify?email=${Uri.encodeComponent(_email.text.trim())}&from=${Uri.encodeComponent(_next(widget.state))}');
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      final from = Uri.encodeComponent(_next(widget.state));
+      setState(() => _error = e.code == 'EMAIL_TAKEN'
+          ? _Problem(e.message, 'Sign in', () => context.go('/login?${_emailQuery(_email.text)}&from=$from'))
+          : _Problem(e.message));
     }
   }
 
@@ -194,7 +237,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           key: _form,
           child: AutofillGroup(
             child: Column(children: [
-              FormMessage(_error),
+              FormMessage(_error?.message, actionLabel: _error?.actionLabel, onAction: _error?.onAction),
               TextFormField(
                 controller: _name,
                 textCapitalization: TextCapitalization.words,
@@ -276,7 +319,10 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
     });
     try {
       await ref.read(authProvider.notifier).verifyEmail(_email, _code.text);
-      if (mounted) context.go(_next(widget.state));
+      if (!mounted) return;
+      final name = ref.read(authProvider).valueOrNull?.firstName ?? '';
+      _greet(context, name.isEmpty ? 'Welcome to NearBnB! Your account is ready.' : 'Welcome to NearBnB, $name! Your account is ready.');
+      context.go(_next(widget.state));
     } on ApiException catch (e) {
       setState(() => _error = e.message);
     }
@@ -326,7 +372,10 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen> {
 // ---------- forgotten password ----------
 
 class ForgotPasswordScreen extends ConsumerStatefulWidget {
-  const ForgotPasswordScreen({super.key});
+  const ForgotPasswordScreen({super.key, this.email = ''});
+
+  /// Filled in when coming from the sign-in screen.
+  final String email;
   @override
   ConsumerState<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
 }
@@ -337,11 +386,17 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
   final _code = TextEditingController();
   final _password = TextEditingController();
   bool _sent = false;
-  String? _error;
+  _Problem? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _email.text = widget.email;
+  }
 
   Future<void> _send() async {
     if (validateEmail(_email.text) != null) {
-      setState(() => _error = validateEmail(_email.text));
+      setState(() => _error = _Problem(validateEmail(_email.text)!));
       return;
     }
     setState(() => _error = null);
@@ -349,7 +404,16 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
       await ref.read(authProvider.notifier).forgotPassword(_email.text);
       setState(() => _sent = true);
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (!mounted) return;
+      final q = _emailQuery(_email.text);
+      if (e.code == 'EMAIL_NOT_VERIFIED') {
+        // never finished signing up: the server has just emailed a verification code instead
+        context.push('/verify?$q');
+        return;
+      }
+      setState(() => _error = e.code == 'ACCOUNT_NOT_FOUND'
+          ? _Problem(e.message, 'Create an account', () => context.push('/register?$q'))
+          : _Problem(e.message));
     }
   }
 
@@ -359,18 +423,20 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
     try {
       await ref.read(authProvider.notifier).resetPassword(_email.text, _code.text, _password.text);
       await ref.read(authProvider.notifier).login(_email.text, _password.text);
-      if (mounted) context.go('/');
+      if (!mounted) return;
+      _greet(context, 'Password changed. You are signed in.');
+      context.go('/');
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      setState(() => _error = _Problem(e.message));
     }
   }
 
   @override
   Widget build(BuildContext context) => _AuthScaffold(
         title: 'Reset your password',
-        subtitle: _sent ? 'If an account uses ${_email.text.trim()}, a code is on its way.' : 'Enter your email and we will send you a code.',
+        subtitle: _sent ? 'We sent a 6-digit code to ${_email.text.trim()}.' : 'Enter your email and we will send you a code.',
         children: [
-          FormMessage(_error),
+          FormMessage(_error?.message, actionLabel: _error?.actionLabel, onAction: _error?.onAction),
           if (!_sent) ...[
             TextField(
               controller: _email,
